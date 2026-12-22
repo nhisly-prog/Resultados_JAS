@@ -247,6 +247,8 @@ EQUIPOS = r"""<section id="equipos" hidden>
 <details><summary>Clubes rivales (<span id="nr"></span>)</summary><div id="riv" class="chk"></div></details>
 <details><summary>Atletas disponibles (desmarca las bajas)</summary><div id="atl" class="chk"></div></details>
 <p id="res"></p>
+<p id="av" role="alert"></p>
+<button id="auto" hidden>Volver a la propuesta automática</button>
 <div class="w"><table><thead><tr><th>Prueba</th><th>Atleta</th><th>Marca</th><th>Puesto estimado</th><th>Puntos</th></tr></thead><tbody id="eq"></tbody></table></div>
 <p class="s">Propuesta calculada sin IA: prueba miles de combinaciones respetando los límites de pruebas y se queda con la de más puntos estimados. Los puntos salen de comparar con la mejor marca de cada rival elegido en los PDF leídos (sin aplicar sus límites de participación). Los relevos se estiman sumando marcas de velocidad y no tienen en cuenta los cambios. No es una clasificación oficial: revisa las bases y las marcas antes de inscribir.</p>
 </section>
@@ -266,7 +268,7 @@ input[type=checkbox]{width:auto}input,select{width:100%;padding:9px 10px;border:
 table{border-collapse:collapse;width:100%;min-width:700px}
 th,td{text-align:left;padding:8px 12px;border-bottom:1px solid var(--bd);vertical-align:top}
 th{font-size:13px;color:var(--mut)}.m{font-weight:700;color:var(--ac);white-space:nowrap;font-variant-numeric:tabular-nums}
-.chk label{display:inline-block;min-width:230px;margin:3px 8px 3px 0}details{margin:8px 0}
+#eq select{min-width:250px;margin:2px 0}.chk label{display:inline-block;min-width:230px;margin:3px 8px 3px 0}details{margin:8px 0}
 .t{padding:0 7px;border-radius:99px;background:var(--ac2);color:var(--ac);font-size:12px;font-weight:600}a{color:var(--ac)}
 button{display:block;margin:12px auto;padding:9px 18px;border:1px solid var(--bd);border-radius:8px;background:var(--card);color:var(--tx);font:inherit}
 </style></head><body><main>
@@ -366,7 +368,9 @@ function info(c,sexo){
   return {nom:`${m[1]} m${s}`,re:new RegExp(`^${m[1]} m${s}${m[2]==="v"?"( \\(|$)":"$"}`),mayor:false,tec:m[2]==="v",
           carrera:true,larga:+m[1]>300||m[2]==="m"||m[2]==="o"};
 }
-let bajas=new Set(), fuera=null, ultimo="";
+let bajas=new Set(), fuera=null, ultimo="", clave="", actual=[], manual={};
+try{manual=JSON.parse(localStorage.getItem("equipos"))||{}}catch(e){}
+const guardar=()=>{try{localStorage.setItem("equipos",JSON.stringify(manual))}catch(e){}};
 function equipo(){
   const v=i=>$(i).value, T=+v("et"), cat=v("ec"), sexo=v("es"), pista=v("ep");
   const validas=TODOS.filter(r=>r.t===T&&r.sexo===sexo&&!r.ilegal&&(!v("em")||r.pista===pista));
@@ -390,7 +394,7 @@ function equipo(){
   eventos.forEach(e=>{const vistos=[];e.lista.forEach(r=>{if(r.club!=="JASB"&&r.c===cat&&!vistos.includes(r.club)){vistos.push(r.club)}});
     vistos.forEach((c,i)=>clubs[c]=(clubs[c]||0)+Math.max(1,12-i))});
   const orden=Object.keys(clubs).sort((a,b)=>clubs[b]-clubs[a]);
-  const clave=[T,cat,sexo,pista].join();
+  clave=[T,cat,sexo,pista].join();
   if(clave!==ultimo){ultimo=clave;bajas=new Set();fuera=new Set(orden.slice(7));}
   const rivales=orden.filter(c=>!fuera.has(c)), N=rivales.length+1;
   eventos.forEach(e=>{
@@ -440,14 +444,50 @@ function equipo(){
     }
     if(val>top){top=val;mejor=sol}
   }
+  // equipo a mano (si lo hay) o propuesta automática
+  const todosCat=new Map();
+  D.filter(r=>r.sexo===sexo&&categoria(T-r.nac)===cat).forEach(r=>todosCat.set("JASB|"+r.n+"|"+r.nac,{k:"JASB|"+r.n+"|"+r.nac,n:r.n,atleta:r.atleta,nac:r.nac,c:cat}));
+  const lista=[...todosCat.values()].sort((a,b)=>a.n.localeCompare(b.n));
+  const elegido=(e,k)=>k?e.todos.find(a=>a.k===k)||(todosCat.has(k)?{...todosCat.get(k),sinMarca:true}:null):null;
+  const propio=manual[clave];
+  const sol=huecos.map((i,h)=>propio?elegido(eventos[i],propio[h]):mejor[h]);
+  actual=sol.map(a=>a?a.k:"");
+  const opcion=(a,sel,extra)=>`<option value="${esc(a.k)}" ${a.k===sel?"selected":""}>${esc(a.atleta)}${extra}</option>`;
+  const selector=(e,h)=>{const sel=actual[h], con=new Set(e.todos.map(a=>a.k));
+    return `<select data-h="${h}" aria-label="${e.nom}"><option value="">— vacío —</option>
+<optgroup label="Con marca">${e.todos.map(a=>opcion(a,sel," · "+(e.rel?a.de:a.marca))).join("")}</optgroup>
+<optgroup label="Sin marca válida">${lista.filter(a=>!con.has(a.k)).map(a=>opcion(a,sel,"")).join("")}</optgroup></select>`};
   let total=0;
   $("eq").innerHTML=eventos.map((e,i)=>{
-    const m=mejor.filter((a,h)=>a&&huecos[h]===i);
-    if(e.rel?m.length<4:!m.length) return `<tr><td>${e.nom}</td><td colspan="3" class="s">${e.todos.length?"Sin atletas libres suficientes":"Nadie con marca"}${e.rel&&m.length?": "+m.map(a=>esc(a.atleta)).join(", "):""}</td><td>0</td></tr>`;
-    const x=e.rel?m.reduce((s,a)=>s+a.v,0):m[0].v, p=pts(e,x); total+=p;
-    return `<tr><td>${e.nom}</td><td>${m.map(a=>esc(a.atleta)+(a.c!==cat?` <span class="t">${a.c}</span>`:"")).join("<br>")}</td>
-<td class="m">${e.rel?"≈ "+x.toFixed(2)+"<div class='s'>"+m.map(a=>a.de).join("<br>")+"</div>":`${m[0].marca} <span class="t">${m[0].pista}</span>`}</td><td>${puesto(e,x)}º de ${N}</td><td>${p}</td></tr>`}).join("");
-  $("res").textContent=`Puntos estimados: ${total} de ${eventos.length*N} posibles (${N} clubes)`;
+    const hs=huecos.map((x,h)=>x===i?h:-1).filter(h=>h>=0), m=hs.map(h=>sol[h]).filter(Boolean);
+    let marca="", pos="", p=0;
+    if(e.rel){
+      if(m.length===4){
+        if(m.some(a=>a.sinMarca)){p=1;marca="sin estimación"}
+        else{const x=m.reduce((s,a)=>s+a.v,0);p=pts(e,x);marca="≈ "+x.toFixed(2);pos=`${puesto(e,x)}º de ${N}`}
+      } else if(m.length) marca="incompleto";
+    } else if(m.length){
+      if(m[0].sinMarca){p=1;marca="sin marca"}
+      else{p=pts(e,m[0].v);marca=`${m[0].marca} <span class="t">${m[0].pista}</span>`;pos=`${puesto(e,m[0].v)}º de ${N}`}
+    }
+    total+=p;
+    return `<tr><td>${e.nom}</td><td>${hs.map(h=>selector(e,h)).join("")}</td><td class="m">${marca}</td><td>${pos}</td><td>${p}</td></tr>`}).join("");
+  // avisos de reglamento
+  const uso=new Map();
+  sol.forEach((a,h)=>{if(!a)return; const e=eventos[huecos[h]];
+    const u=uso.get(a.k)||{a,ind:0,rel:[],carr:0,largas:0}; uso.set(a.k,u);
+    if(e.rel)u.rel.push(e.nom); else{u.ind++; if(e.carrera){u.carr++; if(e.larga)u.largas++}}});
+  const avisos=[];
+  for(const u of uso.values()){const n=u.ind+u.rel.length, q=u.a.atleta;
+    if(n>2) avisos.push(`${q}: ${n} pruebas (máximo 2)`);
+    if(u.ind>1&&(pista==="PC"||["Sub10","Sub12"].includes(cat))) avisos.push(`${q}: solo puede hacer 1 prueba individual`);
+    if(u.carr>1&&u.largas>1) avisos.push(`${q}: dos carreras de más de 300 m`);
+    if(new Set(u.rel).size<u.rel.length) avisos.push(`${q}: está repetido en el mismo relevo`);
+    if(bajas.has(u.a.k)) avisos.push(`${q}: está marcado como baja`);
+  }
+  $("av").innerHTML=avisos.map(t=>"⚠️ "+esc(t)).join("<br>");
+  $("auto").hidden=!propio;
+  $("res").textContent=`${propio?"Tu equipo":"Propuesta automática"}: ${total} puntos estimados de ${eventos.length*N} posibles (${N} clubes)`;
   $("nr").textContent=rivales.length;
   const caja=(id,items)=>$(id).innerHTML=items.map(([k,t,on])=>`<label><input type="checkbox" data-k="${esc(k)}" ${on?"checked":""}> ${esc(t)}</label>`).join("");
   caja("riv",orden.map(c=>[c,c,!fuera.has(c)]));
@@ -456,6 +496,8 @@ function equipo(){
 }
 $("et").replaceChildren(...TEMPS.map(t=>new Option("Temporada "+nombreT(t),t))); $("et").value=AHORA;
 ["et","ec","es","ep","em"].forEach(i=>$(i).addEventListener("input",equipo));
+$("eq").onchange=e=>{const h=e.target.dataset.h; if(h===undefined)return; const x=actual.slice(); x[+h]=e.target.value; manual[clave]=x; guardar(); equipo()};
+$("auto").onclick=()=>{delete manual[clave]; guardar(); equipo()};
 $("riv").onchange=e=>{const k=e.target.dataset.k; e.target.checked?fuera.delete(k):fuera.add(k); equipo()};
 $("atl").onchange=e=>{const k=e.target.dataset.k; e.target.checked?bajas.delete(k):bajas.add(k); equipo()};
 function ruta(){const eq=location.hash==="#equipos"; $("equipos").hidden=!eq; $("marcas").hidden=eq;
