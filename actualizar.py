@@ -5,6 +5,7 @@
 import csv, datetime as dt, json, os, pathlib, re, sys, time, unicodedata
 from urllib.parse import urljoin
 import html as html_lib
+from collections import Counter
 import requests, pymupdf, urllib3
 urllib3.disable_warnings()
 
@@ -14,7 +15,7 @@ MARGEN = 21               # días que se vuelven a revisar (PDFs tardíos o corr
 CARPETA = pathlib.Path("pdfs")
 DATOS = pathlib.Path("datos.json")
 CSV, HTML = "jasb_bruto.csv", "index.html"
-VERSION = 3              # al cambiarla se vuelven a leer todos los PDF
+VERSION = 4              # al cambiarla se vuelven a leer todos los PDF
 # resultat, resultats, resultado, resultados, en cualquier parte del nombre
 ES_RESULTADO = re.compile(r"/wp-content/uploads/(?:[^/]+/)*[^/]*resulta(?:t|do)s?[^/]*\.pdf$", re.I)
 
@@ -127,7 +128,8 @@ def leer_pagina(page):
         y1 = anclas[i+1][1] - antes if i + 1 < len(anclas) else f[1] + 50
         bloque = [w for w in words if y0 <= w[1] < y1]
         x0, x1 = (130, 180) if puntos else (195, 300)
-        club = next((w[4] for w in bloque if x0 <= w[0] <= x1 and re.fullmatch(r"[A-Z]{3,6}", w[4])
+        y_club = f[1] - (10 if puntos else 2) + 4     # por debajo de la línea del nombre
+        club = next((w[4] for w in bloque if x0 <= w[0] <= x1 and w[1] > y_club and re.fullmatch(r"[A-Z]{3,6}", w[4])
                      and w[4] not in ("DNS", "DNF", "DSQ", "MMP", "MMT")), "")
         if not club:
             continue
@@ -177,6 +179,44 @@ def repartir(todas, fecha_control):
         elif int(fecha[:4]) + (fecha[5:7] >= "10") - r["nac"] <= 15:
             rivales.append([r[k] for k in ("club", "atleta", "nac", "sexo", "prueba", "pista", "marca")] + [fecha])
     return jasb, rivales
+
+def nombres_en_pdf(ruta, siglas):
+    """Nombre del club: el texto que va junto a sus siglas, o en la línea anterior."""
+    votos = {}
+    with pymupdf.open(ruta) as doc:
+        for page in doc:
+            L = [l.strip() for l in page.get_text().splitlines()]
+            for i, l in enumerate(L):
+                m = re.match(r"^(.*?)\s*\b([A-Z]{3,6})(?:\s+\d{1,2}/\d{1,2}/\d{4})?$", l)
+                if not m or m[2] not in siglas:
+                    continue
+                n = m[1] or (L[i-1] if i else "")
+                if (len(n) > 3 and n != m[2] and re.search(r"[a-zà-ú]", n)
+                        and not re.search(r"\d/|\d\.\d|^Club|Licencia|Nac\.", n)):
+                    votos.setdefault(m[2], Counter())[n] += 1
+    return {k: v.most_common(1)[0][0] for k, v in votos.items()}
+
+def completar_clubs(datos):
+    """Busca los nombres que faltan abriendo el menor número posible de PDF."""
+    faltan = {r[0] for d in datos.values() for r in d.get("rivales", [])}
+    for d in datos.values():
+        faltan -= set(d.get("clubs", {}))
+    pendientes = {u: {r[0] for r in d.get("rivales", [])} for u, d in datos.items() if "clubs" not in d}
+    for _ in range(40):
+        url = max(pendientes, key=lambda u: len(pendientes[u] & faltan), default=None)
+        if not url or not pendientes[url] & faltan:
+            break
+        del pendientes[url]
+        try:
+            CARPETA.mkdir(exist_ok=True)
+            f = CARPETA / "_".join(url.split("/")[-3:])
+            if not f.exists():
+                f.write_bytes(get(url).content)
+            datos[url]["clubs"] = nombres_en_pdf(f, faltan)
+            faltan -= set(datos[url]["clubs"])
+        except Exception as ex:
+            print("AVISO, nombres de club no leídos:", url, ex)
+    DATOS.write_text(json.dumps(datos, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
 
 def actualizar(todo):
     datos = json.loads(DATOS.read_text(encoding="utf-8")) if DATOS.exists() else {}
@@ -232,7 +272,8 @@ def exportar(datos):
     js = json.dumps([[r[c] for c in campos] for r in filas], ensure_ascii=False).replace("<", "\\u003c")
     riv = json.dumps([r for d in datos.values() for r in d.get("rivales", [])],
                      ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
-    pathlib.Path(HTML).write_text(PAGINA.replace("__DATOS__", js).replace("__RIVALES__", riv).replace("__EQUIPOS__", EQUIPOS)
+    pathlib.Path(HTML).write_text(PAGINA.replace("__DATOS__", js).replace("__RIVALES__", riv).replace("__CLUBS__", json.dumps(
+        {k: v for d in datos.values() for k, v in d.get("clubs", {}).items()}, ensure_ascii=False).replace("<", "\\u003c")).replace("__EQUIPOS__", EQUIPOS)
         .replace("__HOY__", dt.date.today().strftime("%d/%m/%Y")), encoding="utf-8")
     print(f"✅ {len(filas)} marcas en {CSV} y {HTML}")
 
@@ -350,6 +391,7 @@ function pintar(){
 $("mo").onclick=()=>{lim+=300;pintar()};
 pintar();
 // ---------------- creador de equipos ----------------
+const CLUBS=__CLUBS__;
 const R=__RIVALES__.map(a=>({club:a[0],atleta:a[1],nac:a[2],sexo:a[3],prueba:a[4],pista:a[5],marca:a[6],fecha:a[7]}));
 const TODOS=D.map(r=>({...r,club:"JASB"})).concat(R);
 TODOS.forEach(r=>{r.n=norm(r.atleta);r.t=temporada(r.fecha);r.v=r.marca.split(":").reduce((a,b)=>a*60+parseFloat(b),0);r.mayor=MAYOR.test(r.prueba);r.ilegal=parseFloat(r.viento)>2});
@@ -490,7 +532,7 @@ function equipo(){
   $("res").textContent=`${propio?"Tu equipo":"Propuesta automática"}: ${total} puntos estimados de ${eventos.length*N} posibles (${N} clubes)`;
   $("nr").textContent=rivales.length;
   const caja=(id,items)=>$(id).innerHTML=items.map(([k,t,on])=>`<label><input type="checkbox" data-k="${esc(k)}" ${on?"checked":""}> ${esc(t)}</label>`).join("");
-  caja("riv",orden.map(c=>[c,c,!fuera.has(c)]));
+  caja("riv",orden.map(c=>[c,CLUBS[c]?`${CLUBS[c]} (${c})`:c,!fuera.has(c)]));
   const at=new Map(); eventos.forEach(e=>e.todos.forEach(a=>at.set(a.k,a)));
   caja("atl",[...at.values()].sort((a,b)=>a.n.localeCompare(b.n)).map(a=>[a.k,`${a.atleta} (${a.nac})`,!bajas.has(a.k)]));
 }
@@ -513,4 +555,5 @@ if __name__ == "__main__":
     datos = json.loads(DATOS.read_text(encoding="utf-8")) if DATOS.exists() else {}
     if not (solo_pagina and datos and all(d.get("v") == VERSION for d in datos.values())):
         datos = actualizar("--todo" in sys.argv)
+    completar_clubs(datos)
     exportar(datos)
