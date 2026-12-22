@@ -4,6 +4,8 @@ on:
   schedule:
     - cron: "0 6 * * 1,3"   # lunes y miércoles, 06:00 UTC
   workflow_dispatch:         # botón para lanzarlo a mano
+  push:
+    paths: [actualizar.py]
 permissions:
   contents: write
   pages: write
