@@ -2,7 +2,7 @@
    python actualizar.py          -> solo lo nuevo (y repasa las últimas 3 semanas)
    python actualizar.py --todo   -> revisa toda la temporada
 """
-import csv, datetime as dt, json, pathlib, re, sys, time, unicodedata
+import csv, datetime as dt, json, os, pathlib, re, sys, time, unicodedata
 from urllib.parse import urljoin
 import html as html_lib
 import requests, pymupdf, urllib3
@@ -508,4 +508,9 @@ addEventListener("hashchange",ruta); ruta();
 </script></body></html>"""
 
 if __name__ == "__main__":
-    exportar(actualizar("--todo" in sys.argv))
+    # al subir un cambio del script solo se regenera la página, sin descargar nada
+    solo_pagina = "--pagina" in sys.argv or os.environ.get("GITHUB_EVENT_NAME") == "push"
+    datos = json.loads(DATOS.read_text(encoding="utf-8")) if DATOS.exists() else {}
+    if not (solo_pagina and datos and all(d.get("v") == VERSION for d in datos.values())):
+        datos = actualizar("--todo" in sys.argv)
+    exportar(datos)
