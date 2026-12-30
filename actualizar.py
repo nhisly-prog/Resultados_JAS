@@ -283,6 +283,7 @@ EQUIPOS = r"""<section id="equipos" hidden>
 <select id="ec"><option>Sub12</option><option selected>Sub14</option><option>Sub16</option></select>
 <select id="es"><option value="F">Femenino</option><option value="M">Masculino</option></select>
 <select id="ep"><option value="PC">Campeonato en pista cubierta</option><option value="AL">Campeonato al aire libre</option></select>
+<select id="eh"><option value="">Marcas válidas (desde el 1 de octubre)</option><option value="1">Todo el histórico</option></select>
 <select id="em"><option value="">Marcas de cubierta y aire libre</option><option value="1">Solo de la pista del campeonato</option></select>
 </div>
 <details><summary>Clubes rivales (<span id="nr"></span>)</summary><div id="riv" class="chk"></div></details>
@@ -415,12 +416,15 @@ try{manual=JSON.parse(localStorage.getItem("equipos"))||{}}catch(e){}
 const guardar=()=>{try{localStorage.setItem("equipos",JSON.stringify(manual))}catch(e){}};
 function equipo(){
   const v=i=>$(i).value, T=+v("et"), cat=v("ec"), sexo=v("es"), pista=v("ep");
-  const validas=TODOS.filter(r=>r.t===T&&r.sexo===sexo&&!r.ilegal&&(!v("em")||r.pista===pista));
+  const hist=!!v("eh");
+  const validas=TODOS.filter(r=>(hist?r.t<=T:r.t===T)&&r.sexo===sexo&&!r.ilegal&&(!v("em")||r.pista===pista));
   const eventos=P[cat][pista].split(",").map(c=>info(c,sexo));
   // mejor marca por club, atleta y prueba (solo hechas en su categoría)
   const mejores=ev=>{const m=new Map();
     for(const r of validas){ if(!ev.re.test(r.prueba)) continue;
       const c=categoria(T-r.nac); if(c!==cat) continue;
+      // vallas y lanzamientos: solo marcas hechas en esta categoría (cambian altura y peso)
+      if(ev.tec&&categoria(r.t-r.nac)!==cat) continue;
       const k=r.club+"|"+r.n+"|"+r.nac, x=m.get(k);
       if(!x||(ev.mayor?r.v>x.v:r.v<x.v)) m.set(k,{...r,k,c});
     } return [...m.values()].sort((a,b)=>ev.mayor?b.v-a.v:a.v-b.v);};
@@ -537,7 +541,7 @@ function equipo(){
   caja("atl",[...at.values()].sort((a,b)=>a.n.localeCompare(b.n)).map(a=>[a.k,`${a.atleta} (${a.nac})`,!bajas.has(a.k)]));
 }
 $("et").replaceChildren(...TEMPS.map(t=>new Option("Temporada "+nombreT(t),t))); $("et").value=AHORA;
-["et","ec","es","ep","em"].forEach(i=>$(i).addEventListener("input",equipo));
+["et","ec","es","ep","eh","em"].forEach(i=>$(i).addEventListener("input",equipo));
 $("eq").onchange=e=>{const h=e.target.dataset.h; if(h===undefined)return; const x=actual.slice(); x[+h]=e.target.value; manual[clave]=x; guardar(); equipo()};
 $("auto").onclick=()=>{delete manual[clave]; guardar(); equipo()};
 $("riv").onchange=e=>{const k=e.target.dataset.k; e.target.checked?fuera.delete(k):fuera.add(k); equipo()};
