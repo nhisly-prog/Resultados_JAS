@@ -252,11 +252,23 @@ def actualizar(todo):
 
 # ---------------- CSV y página ----------------
 
+def unificar(prueba):
+    """Sin peso ni altura de valla en el nombre: dentro de una categoría son siempre iguales."""
+    prueba = re.sub(r"^(Pes|Javelina|Disc|Martell) [\d.,]+(?:kg|g)$", r"\1", prueba)
+    return re.sub(r" tanques \([^)]*\)", " tanques", prueba)
+
+def peso_no_valido(prueba, nac, fecha):
+    """Sub14 lanzando con 2 kg: no se cuenta."""
+    edad = int(fecha[:4]) + (fecha[5:7] >= "10") - nac
+    return prueba == "Pes 2kg" and edad in (12, 13)
+
 def exportar(datos):
     filas = []
     for url, d in datos.items():
         for r in d["filas"] or []:
-            filas.append({**r, "control": html_lib.unescape(d["titulo"]), "pdf": url,
+            if peso_no_valido(r["prueba"], r["nac"], r["fecha"] or d["fecha"]):
+                continue
+            filas.append({**r, "prueba": unificar(r["prueba"]), "control": html_lib.unescape(d["titulo"]), "pdf": url,
                           "fecha": r["fecha"] or d["fecha"]})
     # sexo que falta en alguna prueba: el que tenga el atleta en otras
     clave = lambda r: (sin_acentos(r["atleta"]), r["nac"])
@@ -270,7 +282,8 @@ def exportar(datos):
         w.writeheader()
         w.writerows(filas)
     js = json.dumps([[r[c] for c in campos] for r in filas], ensure_ascii=False).replace("<", "\\u003c")
-    riv = json.dumps([r for d in datos.values() for r in d.get("rivales", [])],
+    riv = json.dumps([r[:4] + [unificar(r[4])] + r[5:] for d in datos.values() for r in d.get("rivales", [])
+                      if not peso_no_valido(r[4], r[2], r[7])],
                      ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
     pathlib.Path(HTML).write_text(PAGINA.replace("__DATOS__", js).replace("__RIVALES__", riv).replace("__CLUBS__", json.dumps(
         {k: v for d in datos.values() for k, v in d.get("clubs", {}).items()}, ensure_ascii=False).replace("<", "\\u003c")).replace("__EQUIPOS__", EQUIPOS)
@@ -348,8 +361,8 @@ D.forEach(r=>{
   r.v=r.marca.split(":").reduce((a,b)=>a*60+parseFloat(b),0);
   r.mayor=MAYOR.test(r.prueba); r.ilegal=parseFloat(r.viento)>2;
 });
-// sin altura de valla o peso en el nombre, no se mezclan categorías
-const grupo=r=>/(tanques|Pes|Javelina|Disc|Martell|tló)/.test(r.prueba)&&!/\d(kg|g\b)|\(/.test(r.prueba)?r.cm:"";
+// vallas y lanzamientos: no se mezclan categorías (cambian altura y peso)
+const grupo=r=>/(tanques|Pes|Javelina|Disc|Martell|tló)/.test(r.prueba)?r.cm:"";
 const mejor=(a,b)=>a.ilegal!==b.ilegal?b.ilegal:a.mayor?a.v>b.v:a.v<b.v;
 function opciones(id,titulo,valores){
   const s=$(id), antes=s.value;
