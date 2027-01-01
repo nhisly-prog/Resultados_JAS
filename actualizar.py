@@ -305,7 +305,7 @@ EQUIPOS = r"""<section id="equipos" hidden>
 <p id="av" role="alert"></p>
 <button id="auto" hidden>Volver a la propuesta automática</button>
 <div class="w"><table><thead><tr><th>Prueba</th><th>Atleta</th><th>Marca</th><th>Puesto estimado</th><th>Puntos</th></tr></thead><tbody id="eq"></tbody></table></div>
-<p class="s">Propuesta calculada sin IA: prueba miles de combinaciones respetando los límites de pruebas y se queda con la de más puntos estimados. Los puntos salen de comparar con la mejor marca de cada rival elegido en los PDF leídos (sin aplicar sus límites de participación). Los relevos se estiman sumando marcas de velocidad y no tienen en cuenta los cambios. No es una clasificación oficial: revisa las bases y las marcas antes de inscribir.</p>
+<p class="s">Propuesta calculada sin IA: prueba miles de combinaciones respetando los límites de pruebas y se queda con la de más puntos estimados. Los puntos salen de comparar con la mejor marca de cada rival elegido en los PDF leídos (con los mismos límites de participación). Los relevos se estiman sumando marcas de velocidad y no tienen en cuenta los cambios. No es una clasificación oficial: revisa las bases y las marcas antes de inscribir.</p>
 </section>
 """
 
@@ -424,7 +424,7 @@ function info(c,sexo){
   return {nom:`${m[1]} m${s}`,re:new RegExp(`^${m[1]} m${s}${m[2]==="v"?"( \\(|$)":"$"}`),mayor:false,tec:m[2]==="v",
           carrera:true,larga:+m[1]>300||m[2]==="m"||m[2]==="o"};
 }
-let bajas=new Set(), fuera=null, ultimo="", clave="", actual=[], manual={};
+let bajas=new Set(), fuera=null, ultimo="", alineados={}, clave="", actual=[], manual={};
 try{manual=JSON.parse(localStorage.getItem("equipos"))||{}}catch(e){}
 const guardar=()=>{try{localStorage.setItem("equipos",JSON.stringify(manual))}catch(e){}};
 function equipo(){
@@ -448,24 +448,17 @@ function equipo(){
       m.set(r.k,{...r,v:r.v*Math.pow(d/x,1.08),de:`${r.marca} en ${x} m`});
     return [...m.values()].sort((a,b)=>a.v-b.v);};
   eventos.forEach(e=>e.lista=e.rel?relevo(e.rel):mejores(e));
-  // rivales: por defecto los 7 clubes con más pruebas entre los 3 primeros
-  const clubs={};
-  eventos.forEach(e=>{const vistos=[];e.lista.forEach(r=>{if(r.club!=="JASB"&&r.c===cat&&!vistos.includes(r.club)){vistos.push(r.club)}});
-    vistos.forEach((c,i)=>clubs[c]=(clubs[c]||0)+Math.max(1,12-i))});
-  const orden=Object.keys(clubs).sort((a,b)=>clubs[b]-clubs[a]);
-  clave=[T,cat,sexo,pista].join();
-  if(clave!==ultimo){ultimo=clave;bajas=new Set();fuera=new Set(orden.slice(7));}
-  const rivales=orden.filter(c=>!fuera.has(c)), N=rivales.length+1;
-  eventos.forEach(e=>{
-    e.riv=rivales.map(c=>{const l=e.lista.filter(r=>r.club===c&&r.c===cat);
-      if(e.rel) return l.length<4?null:l.slice(0,4).reduce((s,r)=>s+r.v,0);
-      return l.length?l[0].v:null}).filter(x=>x!==null);
-    let c=e.lista.filter(r=>r.club==="JASB");
-    e.todos=c; e.c=c.filter(r=>!bajas.has(r.k)).slice(0,e.rel?12:15);
-  });
-  const puesto=(e,x)=>1+e.riv.filter(y=>e.mayor?y>x:y<x).length;
-  const pts=(e,x)=>N-puesto(e,x)+1;
+  // rivales: por defecto los 8 clubes que más puntos sumarían compitiendo todos contra todos
+  const porEvento=eventos.map(e=>{const m=new Map();
+    for(const r of e.lista){ if(r.c!==cat) continue; if(!m.has(r.club)) m.set(r.club,[]); m.get(r.club).push(r.v); }
+    return [...m].filter(([,l])=>!e.rel||l.length>=4)
+      .map(([c,l])=>[c,e.rel?l.slice(0,4).reduce((x,y)=>x+y,0):l[0]])
+      .sort((x,y)=>e.mayor?y[1]-x[1]:x[1]-y[1]);});
+  const todos=new Set(porEvento.flat().map(x=>x[0])), clubs={};
+  porEvento.forEach(l=>l.forEach(([c,v])=>clubs[c]=(clubs[c]||0)+todos.size-l.findIndex(x=>x[1]===v)));
   const huecos=eventos.flatMap((e,i)=>Array(e.rel?4:1).fill(i));
+  // mejor alineación de un club respetando los límites de pruebas por atleta
+  function alinear(cands,pts,ms,maxIt){
   function valido(sol){
     const uso={}, enRel=new Set();
     for(let h=0;h<sol.length;h++){const a=sol[h]; if(!a) continue; const e=eventos[huecos[h]];
@@ -481,19 +474,19 @@ function equipo(){
     let s=0;
     eventos.forEach((e,i)=>{const m=sol.filter((a,h)=>a&&huecos[h]===i);
       if(e.rel){ if(m.length===4){const t=m.reduce((x,a)=>x+a.v,0);s+=pts(e,t)-t/1e6} else s+=m.length/1e4 }
-      else if(m.length){const j=e.c.indexOf(m[0]);s+=pts(e,m[0].v)-j/1000} });
+      else if(m.length){const j=cands[i].indexOf(m[0]);s+=pts(e,m[0].v)-j/1000} });
     return s;
   }
   let mejor=huecos.map(()=>null), top=0;
   let semilla=7; const azar=n=>(semilla=(semilla*16807)%2147483647)%n;
-  const fin=Date.now()+900;
-  for(let it=0;it<300&&Date.now()<fin;it++){
+  const fin=Date.now()+ms;
+  for(let it=0;it<maxIt&&Date.now()<fin;it++){
     let sol=mejor.slice(), val;
     if(it%3===0) sol=huecos.map(()=>null); else for(let q=0;q<4;q++) sol[azar(sol.length)]=null;
     val=nota(sol);
     for(let mejora=true;mejora;){mejora=false;
       const hs=huecos.map((_,h)=>h); for(let i=hs.length-1;i>0;i--){const j=azar(i+1);[hs[i],hs[j]]=[hs[j],hs[i]]}
-      for(const h of hs) for(const a of eventos[huecos[h]].c){
+      for(const h of hs) for(const a of cands[huecos[h]]){
         if(sol[h]===a) continue;
         // poner a este atleta aquí; si no cabe, quitándolo de otra prueba
         const prueba=sol.slice(); prueba[h]=a;
@@ -503,6 +496,35 @@ function equipo(){
     }
     if(val>top){top=val;mejor=sol}
   }
+    return mejor;
+  }
+  const previo=Object.keys(clubs).filter(c=>c!=="JASB").sort((a,b)=>clubs[b]-clubs[a]);
+  clave=[T,cat,sexo,pista].join();
+  const filtro=clave+v("eh")+v("em"), nuevo=filtro!==ultimo;
+  if(nuevo){if(!ultimo.startsWith(clave))bajas=new Set(); ultimo=filtro; alineados={};}
+  // puntos de referencia: puesto frente a la mejor marca de todos los clubes
+  const ref=(e,x)=>{const l=porEvento[eventos.indexOf(e)];return todos.size-l.filter(y=>e.mayor?y[1]>x:y[1]<x).length};
+  // marca (o suma del relevo) de cada prueba en la alineación de un club
+  const alineacion=club=>alineados[club]||(alineados[club]=(()=>{
+    const sol=alinear(eventos.map(e=>e.lista.filter(r=>r.club===club&&r.c===cat).slice(0,e.rel?12:15)),ref,60,6);
+    return eventos.map((e,i)=>{const m=sol.filter((a,h)=>a&&huecos[h]===i);
+      return m.length<(e.rel?4:1)?null:e.rel?m.reduce((s,a)=>s+a.v,0):m[0].v});})());
+  // se alinean los 20 clubes con más potencial y se ordenan por los puntos que suman entre sí
+  const cand=previo.slice(0,20), suma={};
+  eventos.forEach((e,i)=>{const l=cand.map(c=>alineacion(c)[i]).filter(x=>x!==null);
+    cand.forEach(c=>{const x=alineacion(c)[i];
+      suma[c]=(suma[c]||0)+(x===null?0:cand.length-l.filter(y=>e.mayor?y>x:y<x).length)});});
+  const orden=cand.sort((a,b)=>suma[b]-suma[a]).concat(previo.slice(20));
+  if(nuevo) fuera=new Set(orden.slice(8));
+  const rivales=orden.filter(c=>!fuera.has(c)), N=rivales.length+1;
+  eventos.forEach((e,i)=>{
+    e.riv=rivales.map(c=>alineacion(c)[i]).filter(x=>x!==null);
+    let c=e.lista.filter(r=>r.club==="JASB");
+    e.todos=c; e.c=c.filter(r=>!bajas.has(r.k)).slice(0,e.rel?12:15);
+  });
+  const puesto=(e,x)=>1+e.riv.filter(y=>e.mayor?y>x:y<x).length;
+  const pts=(e,x)=>N-puesto(e,x)+1;
+  const mejor=alinear(eventos.map(e=>e.c),pts,900,300);
   // equipo a mano (si lo hay) o propuesta automática
   const todosCat=new Map();
   D.filter(r=>r.sexo===sexo&&categoria(T-r.nac)===cat).forEach(r=>todosCat.set("JASB|"+r.n+"|"+r.nac,{k:"JASB|"+r.n+"|"+r.nac,n:r.n,atleta:r.atleta,nac:r.nac,c:cat}));
